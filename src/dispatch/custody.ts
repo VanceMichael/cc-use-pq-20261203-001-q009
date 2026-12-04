@@ -4,6 +4,7 @@ import type { Context, Receipt, ReceiptLine, Shipment, ShipmentLine } from '../c
 import { check, sum } from '../shared.js';
 import { freshAt, lookup, outlet, quarantine, warehouse } from '../depot/inventory.js';
 import { demandLine, updateDemand } from './allocation.js';
+import { activeLoadLabels } from './loan.js';
 
 type Depart=Extract<Command,{type:'shipment.depart'}>;
 type RecordReceipt=Extract<Command,{type:'shipment.receipt'}>;
@@ -27,7 +28,7 @@ export function depart(context: Context, command: Depart) {
   check(at<shipment.plannedArrival,'DEPARTED_TOO_LATE','当前已超过预计到达时间，取消后重新安排');
   warehouse(book,shipment.depot);
   outlet(book,shipment.destination);
-  check(![...book.shipments.values()].some(o=>o.status==='transit' && o.loadLabel===command.loadLabel),
+  check(!activeLoadLabels(book,null).has(command.loadLabel),
     'LOAD_ALREADY_IN_TRANSIT','该装车编号仍在运输中');
   for (const portion of shipment.lines) {
     const lot=lookup(book.lots,portion.lot,'批号');

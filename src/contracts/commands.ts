@@ -1,6 +1,6 @@
 
 import { check, count, id, indexOfUnique, instant, keys, label, list, object, pick } from '../shared.js';
-import { destinations, type Article, type DemandLine, type HeldState, type ReceiptLine, type Resolution, type Site } from './model.js';
+import { destinations, type Article, type DemandLine, type HeldState, type ReceiptLine, type Refusal, type Resolution, type Site } from './model.js';
 
 export type Command =
   | { type: 'site.register'; site: Site }
@@ -18,7 +18,19 @@ export type Command =
   | { type: 'shipment.cancel'; shipment: string; reason: string }
   | { type: 'shipment.receipt'; shipment: string; receipt: string; receiver: string; lines: ReceiptLine[] }
   | { type: 'shipment.close'; shipment: string }
-  | { type: 'shipment.recover'; shipment: string; line: string; quantity: number; note: string };
+  | { type: 'shipment.recover'; shipment: string; line: string; quantity: number; note: string }
+  | { type: 'loan.open'; loan: string; source: string; destination: string; lot: string; borrowedLot: string;
+      quantity: number; returnDue: string | null; consumable: boolean }
+  | { type: 'loan.depart'; loan: string; carrier: string; loadLabel: string }
+  | { type: 'loan.cancel'; loan: string; reason: string }
+  | { type: 'loan.receipt'; loan: string; receipt: string; receiver: string; accepted: number;
+      refused: number; missing: number; reason: Refusal | null }
+  | { type: 'loan.recover'; loan: string; quantity: number; note: string }
+  | { type: 'loan.close'; loan: string }
+  | { type: 'loan.return'; ret: string; loan: string; quantity: number; carrier: string; loadLabel: string }
+  | { type: 'loan.return-receipt'; ret: string; receiver: string; accepted: number;
+      refused: number; missing: number; reason: Refusal | null }
+  | { type: 'loan.return-close'; ret: string };
 
 export interface Envelope {
   key: string;
@@ -143,10 +155,65 @@ function receiptCommand(raw:Record<string,unknown>):Command {
   };
 }
 
+function refusalReason(value: unknown, present: number): Refusal | null {
+  check(present>0 || value===undefined,'INVALID_INPUT','没有拒收数量时不能填写拒收原因',400);
+  if (present===0) {
+    return null;
+  }
+  return pick<Refusal>(value,['damaged','expired','wrong-label'],'reason');
+}
+
+function loanOpenCommand(raw: Record<string,unknown>): Command {
+  keys(raw,['type','loan','source','destination','lot','borrowedLot','quantity','returnDue','consumable']);
+  return {
+    type:'loan.open',
+    loan:id(raw.loan,'loan'),
+    source:id(raw.source,'source'),
+    destination:id(raw.destination,'destination'),
+    lot:id(raw.lot,'lot'),
+    borrowedLot:id(raw.borrowedLot,'borrowedLot'),
+    quantity:count(raw.quantity,'quantity'),
+    returnDue:raw.returnDue===undefined || raw.returnDue===null ? null : instant(raw.returnDue,'returnDue'),
+    consumable:flag(raw.consumable,'consumable'),
+  };
+}
+
+function loanReceiptCommand(raw: Record<string,unknown>): Command {
+  keys(raw,['type','loan','receipt','receiver','accepted','refused','missing','reason']);
+  const accepted=count(raw.accepted,'accepted',0);
+  const refused=count(raw.refused,'refused',0);
+  const missing=count(raw.missing,'missing',0);
+  check(accepted+refused+missing>0 && accepted+refused+missing<=1_000_000,
+    'INVALID_INPUT','借拨签收数量不在范围内',400);
+  return {
+    type:'loan.receipt',
+    loan:id(raw.loan,'loan'),
+    receipt:id(raw.receipt,'receipt'),
+    receiver:id(raw.receiver,'receiver'),
+    accepted,refused,missing,
+    reason:refusalReason(raw.reason,refused),
+  };
+}
+
+function loanReturnReceiptCommand(raw: Record<string,unknown>): Command {
+  keys(raw,['type','ret','receiver','accepted','refused','missing','reason']);
+  const accepted=count(raw.accepted,'accepted',0);
+  const refused=count(raw.refused,'refused',0);
+  const missing=count(raw.missing,'missing',0);
+  check(accepted+refused+missing>0 && accepted+refused+missing<=1_000_000,
+    'INVALID_INPUT','归还签收数量不在范围内',400);
+  return {
+    type:'loan.return-receipt',
+    ret:id(raw.ret,'ret'),
+    receiver:id(raw.receiver,'receiver'),
+    accepted,refused,missing,
+    reason:refusalReason(raw.reason,refused),
+  };
+}
+
 export function parseCommand(input: unknown): Command {
   const raw=object(input,'command');
-  switch(raw.type) {
-    case 'site.register':
+  switch(raw.type) {    case 'site.register':
       return siteCommand(raw);
     case 'site.toggle':
       keys(raw,['type','site','enabled']);
@@ -185,6 +252,34 @@ export function parseCommand(input: unknown): Command {
       keys(raw,['type','shipment','line','quantity','note']);
       return {type:raw.type,shipment:id(raw.shipment,'shipment'),line:id(raw.line,'line'),
         quantity:count(raw.quantity,'quantity'),note:label(raw.note,'note')};
+    case 'loan.open':
+      return loanOpenCommand(raw);
+    case 'loan.depart':
+      keys(raw,['type','loan','carrier','loadLabel']);
+      return {type:raw.type,loan:id(raw.loan,'loan'),carrier:label(raw.carrier,'carrier'),
+        loadLabel:id(raw.loadLabel,'loadLabel')};
+    case 'loan.cancel':
+      keys(raw,['type','loan','reason']);
+      return {type:raw.type,loan:id(raw.loan,'loan'),reason:label(raw.reason,'reason')};
+    case 'loan.receipt':
+      return loanReceiptCommand(raw);
+    case 'loan.recover':
+      keys(raw,['type','loan','quantity','note']);
+      return {type:raw.type,loan:id(raw.loan,'loan'),quantity:count(raw.quantity,'quantity'),
+        note:label(raw.note,'note')};
+    case 'loan.close':
+      keys(raw,['type','loan']);
+      return {type:raw.type,loan:id(raw.loan,'loan')};
+    case 'loan.return':
+      keys(raw,['type','ret','loan','quantity','carrier','loadLabel']);
+      return {type:raw.type,ret:id(raw.ret,'ret'),loan:id(raw.loan,'loan'),
+        quantity:count(raw.quantity,'quantity'),carrier:label(raw.carrier,'carrier'),
+        loadLabel:id(raw.loadLabel,'loadLabel')};
+    case 'loan.return-receipt':
+      return loanReturnReceiptCommand(raw);
+    case 'loan.return-close':
+      keys(raw,['type','ret']);
+      return {type:raw.type,ret:id(raw.ret,'ret')};
     default:
       check(false,'UNKNOWN_COMMAND','无法识别的业务操作',400);
   }

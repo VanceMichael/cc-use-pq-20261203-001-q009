@@ -3,7 +3,8 @@ import type { Book, Event, Lot } from '../contracts/model.js';
 import { lookup } from './inventory.js';
 import { check, sum } from '../shared.js';
 
-const accounts=['available','held','reserved','transit','delivered','disposed','lost'] as const;
+const accounts=['available','held','reserved','transit','delivered','disposed','lost',
+  'loanReserved','loanTransit','loanedOut','returnTransit','returned'] as const;
 export type Account=typeof accounts[number];
 type Balances=Record<Account,number>;
 
@@ -19,7 +20,8 @@ interface Movement {
 }
 
 function emptyBalances():Balances {
-  return {available:0,held:0,reserved:0,transit:0,delivered:0,disposed:0,lost:0};
+  return {available:0,held:0,reserved:0,transit:0,delivered:0,disposed:0,lost:0,
+    loanReserved:0,loanTransit:0,loanedOut:0,returnTransit:0,returned:0};
 }
 
 function currentLot(book:Book,id:string):Lot {
@@ -115,6 +117,72 @@ function allMovements(book:Book,lot:Lot,event:Event):Movement[] {
       const data=event.details as {portion:string;quantity:number};
       if (ofLot(book,event.subject,data.portion)?.lot===lot.id) {
         emit('lost','held',requiredQuantity(data.quantity));
+      }
+      break;
+    }
+    case 'loan.open': {
+      const data=event.details as {lot:string;borrowedLot:string;quantity:number};
+      if (data.lot===lot.id) {
+        emit('available','loanReserved',requiredQuantity(data.quantity));
+      }
+      break;
+    }
+    case 'loan.depart': {
+      const data=event.details as {quantity:number};
+      const loan=book.loans.get(event.subject);
+      if (loan?.lot===lot.id) {
+        emit('loanReserved','loanTransit',requiredQuantity(data.quantity));
+      }
+      break;
+    }
+    case 'loan.cancel': {
+      const data=event.details as {returned:number};
+      const loan=book.loans.get(event.subject);
+      if (loan?.lot===lot.id) {
+        emit('loanReserved','available',requiredQuantity(data.returned));
+      }
+      break;
+    }
+    case 'loan.receipt': {
+      const loan=book.loans.get(event.subject);
+      const data=event.details as {accepted:number;refused:number;missing:number;receipt:string};
+      if (loan?.lot===lot.id) {
+        emit('loanTransit','loanedOut',requiredQuantity(data.accepted));
+        emit('loanTransit','held',requiredQuantity(data.refused));
+        emit('loanTransit','lost',requiredQuantity(data.missing));
+      }
+      if (loan && data.accepted>0 && loan.borrowedLot===lot.id) {
+        emit(null,'available',requiredQuantity(data.accepted));
+      }
+      break;
+    }
+    case 'loan.recover': {
+      const data=event.details as {quantity:number};
+      const loan=book.loans.get(event.subject);
+      if (loan?.lot===lot.id) {
+        emit('lost','held',requiredQuantity(data.quantity));
+      }
+      break;
+    }
+    case 'loan.return': {
+      const data=event.details as {lot:string;quantity:number};
+      if (data.lot===lot.id) {
+        emit('available','returnTransit',requiredQuantity(data.quantity));
+      }
+      break;
+    }
+    case 'loan.return-receipt': {
+      const item=book.loanReturns.get(event.subject);
+      const data=event.details as {accepted:number;refused:number;missing:number};
+      if (item && item.lot===lot.id) {
+        emit('returnTransit','returned',requiredQuantity(data.accepted));
+        emit('returnTransit','held',requiredQuantity(data.refused));
+        emit('returnTransit','lost',requiredQuantity(data.missing));
+      }
+      const loan=item?book.loans.get(item.loan):undefined;
+      if (loan && loan.lot===lot.id) {
+        // 只有实际签收入库的部分从外借量回到源仓可用量；拒收与短少不经过源批号外借桶。
+        emit('loanedOut','available',requiredQuantity(data.accepted));
       }
       break;
     }

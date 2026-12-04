@@ -7,6 +7,8 @@ export type Resolution = 'release' | 'dispose';
 export type DispatchStatus = 'loading' | 'transit' | 'closed' | 'cancelled';
 export type DemandStatus = 'open' | 'cancelled' | 'fulfilled';
 export type ContainerKind = 'food' | 'drinking-water' | 'shelter-supply';
+export type LoanStatus = 'loading' | 'transit' | 'closed' | 'cancelled';
+export type LoanExceptionOrigin = 'loan-receipt' | 'loan-recovered' | 'return-receipt';
 
 export interface Site {
   id: string;
@@ -40,6 +42,21 @@ export interface Lot {
   delivered: number;
   disposed: number;
   lost: number;
+  /** 批号在借拨离仓前被借拨单占用、尚未离仓的量（仅源批号）。 */
+  loanReserved: number;
+  /** 借拨离仓后仍在途、未完成签收的量（仅源批号）。 */
+  loanTransit: number;
+  /** 已被借入仓签收入库、暂存于源批号名下的外借量（仅源批号）。 */
+  loanedOut: number;
+  /** 借入仓为本次借拨单独建立的借入批号；归还在途的量计入此桶。 */
+  returnTransit: number;
+  /** 已由源仓签收入库的归还量（仅借入批号）。 */
+  returned: number;
+  /** 非空表示这是借入批号，并记录其来源批号与借拨单。 */
+  originLot: string | null;
+  loanId: string | null;
+  /** false 表示该借入批号只许原样归还，不许向接收点发放。 */
+  consumable: boolean;
 }
 
 export interface DemandLine {
@@ -91,14 +108,66 @@ export interface Exception {
   lot: string;
   shipment: string | null;
   line: string | null;
+  loan: string | null;
   openedAt: string;
-  origin: 'depot-intake' | 'depot-inspection' | 'receipt' | 'recovered';
+  origin: 'depot-intake' | 'depot-inspection' | 'receipt' | 'recovered' | LoanExceptionOrigin;
   reason: string;
   total: number;
   remaining: number;
   released: number;
   disposed: number;
   closedAt: string | null;
+}
+
+export interface Loan {
+  id: string;
+  source: string;
+  destination: string;
+  lot: string;
+  borrowedLot: string;
+  quantity: number;
+  status: LoanStatus;
+  createdAt: string;
+  departedAt: string | null;
+  closedAt: string | null;
+  loadLabel: string | null;
+  carrier: string | null;
+  returnDue: string | null;
+  consumable: boolean;
+  accepted: number;
+  refused: number;
+  missing: number;
+  recovered: number;
+  returned: number;
+  returnRefused: number;
+  returnMissing: number;
+}
+
+export interface LoanReturn {
+  id: string;
+  loan: string;
+  lot: string;
+  quantity: number;
+  accepted: number;
+  refused: number;
+  missing: number;
+  departedAt: string;
+  receivedAt: string | null;
+  carrier: string;
+  loadLabel: string;
+  receiver: string | null;
+  closed: boolean;
+}
+
+export interface LoanReceipt {
+  id: string;
+  loan: string;
+  receiver: string;
+  recordedAt: string;
+  accepted: number;
+  refused: number;
+  missing: number;
+  reason: Refusal | null;
 }
 
 export interface ReceiptLine {
@@ -129,6 +198,9 @@ export interface Book {
   shipments: Map<string, Shipment>;
   exceptions: Map<string, Exception>;
   receipts: Map<string, Receipt>;
+  loans: Map<string, Loan>;
+  loanReturns: Map<string, LoanReturn>;
+  loanReceipts: Map<string, LoanReceipt>;
 }
 
 export interface Event {
@@ -157,6 +229,9 @@ export function empty(): Book {
     shipments: new Map(),
     exceptions: new Map(),
     receipts: new Map(),
+    loans: new Map(),
+    loanReturns: new Map(),
+    loanReceipts: new Map(),
   };
 }
 
@@ -182,6 +257,32 @@ export function encode(book: Book): Serialized {
     shipments: sorted(book.shipments),
     exceptions: sorted(book.exceptions),
     receipts: sorted(book.receipts),
+    loans: sorted(book.loans),
+    loanReturns: sorted(book.loanReturns),
+    loanReceipts: sorted(book.loanReceipts),
+  };
+}
+
+function normalizeLot(lot: Lot): Lot {
+  return {
+    ...lot,
+    loanReserved: lot.loanReserved ?? 0,
+    loanTransit: lot.loanTransit ?? 0,
+    loanedOut: lot.loanedOut ?? 0,
+    returnTransit: lot.returnTransit ?? 0,
+    returned: lot.returned ?? 0,
+    originLot: lot.originLot ?? null,
+    loanId: lot.loanId ?? null,
+    consumable: lot.consumable ?? true,
+  };
+}
+
+function normalizeException(item: Exception): Exception {
+  return {
+    ...item,
+    shipment: item.shipment ?? null,
+    line: item.line ?? null,
+    loan: item.loan ?? null,
   };
 }
 
@@ -197,10 +298,13 @@ export function decode(source: string): Book {
     lastTime: data.lastTime,
     sites: new Map(data.sites),
     articles: new Map(data.articles),
-    lots: new Map(data.lots),
+    lots: new Map(data.lots.map(([key, lot]) => [key, normalizeLot(lot)])),
     demands: new Map(data.demands),
     shipments: new Map(data.shipments),
-    exceptions: new Map(data.exceptions),
+    exceptions: new Map(data.exceptions.map(([key, item]) => [key, normalizeException(item)])),
     receipts: new Map(data.receipts),
+    loans: new Map(data.loans ?? []),
+    loanReturns: new Map(data.loanReturns ?? []),
+    loanReceipts: new Map(data.loanReceipts ?? []),
   };
 }

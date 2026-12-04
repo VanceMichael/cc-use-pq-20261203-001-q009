@@ -7,6 +7,10 @@ import { parseEnvelope, type Command } from './contracts/commands.js';
 import { directory, receive, hold, decide } from './depot/inventory.js';
 import { cancelDemand, cancelShipment, openDemand, reserve } from './dispatch/allocation.js';
 import { close, depart, receipt, recover } from './dispatch/custody.js';
+import {
+  cancelLoan, closeLoan, closeLoanReturn, departLoan, openLoan, receiveLoan,
+  receiveLoanReturn, recoverLoan, returnLoan,
+} from './dispatch/loan.js';
 import { stockFlow } from './depot/stock-flow.js';
 import { reconcile } from './depot/reconcile.js';
 import { BusinessError, canonical, check, fingerprint, instant, unexpected, wholeSeconds } from './shared.js';
@@ -82,6 +86,24 @@ function execute(context: Context, command: Command): unknown {
       return close(context,command);
     case 'shipment.recover':
       return recover(context,command);
+    case 'loan.open':
+      return openLoan(context,command);
+    case 'loan.depart':
+      return departLoan(context,command);
+    case 'loan.cancel':
+      return cancelLoan(context,command);
+    case 'loan.receipt':
+      return receiveLoan(context,command);
+    case 'loan.recover':
+      return recoverLoan(context,command);
+    case 'loan.close':
+      return closeLoan(context,command);
+    case 'loan.return':
+      return returnLoan(context,command);
+    case 'loan.return-receipt':
+      return receiveLoanReturn(context,command);
+    case 'loan.return-close':
+      return closeLoanReturn(context,command);
     default:
       return unexpected(command);
   }

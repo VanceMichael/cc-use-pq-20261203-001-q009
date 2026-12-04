@@ -103,6 +103,27 @@ export function depotBoard(book:Book,depot:string,at:string,until:string) {
     minutesUntilArrival:Math.floor((Date.parse(shipment.plannedArrival)-Date.parse(at))/60_000),
     lines:shipmentRisk(book,shipment,at),
   }));
+  const loansOut=[...book.loans.values()].filter(loan=>loan.source===site.id
+    && (loan.status==='loading' || loan.status==='transit'))
+    .sort((a,b)=>a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id,'en'))
+    .map(loan=>({
+      loan:loan.id,destination:loan.destination,lot:loan.lot,borrowedLot:loan.borrowedLot,
+      status:loan.status,quantity:loan.quantity,
+      inTransit:loan.status==='transit'?loan.quantity-loan.accepted-loan.refused-loan.missing:0,
+      accepted:loan.accepted,loadLabel:loan.loadLabel,returnDue:loan.returnDue,consumable:loan.consumable,
+    }));
+  const loansIn=[...book.loans.values()].filter(loan=>loan.destination===site.id
+    && (loan.status==='loading' || loan.status==='transit'))
+    .sort((a,b)=>a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id,'en'))
+    .map(loan=>({
+      loan:loan.id,source:loan.source,lot:loan.lot,borrowedLot:loan.borrowedLot,
+      status:loan.status,quantity:loan.quantity,
+      inTransit:loan.status==='transit'?loan.quantity-loan.accepted-loan.refused-loan.missing:0,
+      accepted:loan.accepted,consumable:loan.consumable,
+    }));
+  const returning=[...book.loanReturns.values()].filter(item=>item.receivedAt===null
+    && book.loans.get(item.loan)?.source===site.id)
+    .map(item=>({ret:item.id,loan:item.loan,lot:item.lot,quantity:item.quantity,loadLabel:item.loadLabel}));
   const inventory=[...book.lots.values()].filter(item=>item.depot===depot && (item.available || item.held))
     .sort((a,b)=>a.expiresAt.localeCompare(b.expiresAt) || a.id.localeCompare(b.id,'en'))
     .map(item=>boardLine(book,item,at,until));
@@ -115,6 +136,9 @@ export function depotBoard(book:Book,depot:string,at:string,until:string) {
     until,
     loads,
     laterLoads:pending.length-byArrival.length,
+    loansOut,
+    loansIn,
+    returning,
     lots:inventory,
     summary:expirySummary(book,inventory),
     warehouseHolds:cases.map(item=>({
@@ -123,7 +147,7 @@ export function depotBoard(book:Book,depot:string,at:string,until:string) {
       remaining:item.remaining,
       openedAt:item.openedAt,
       ageInMinutes:Math.max(0,minutes(at,Math.floor(Date.parse(item.openedAt)/1000))),
-      eligibleToRelease:book.lots.get(item.lot)!.expiresAt>at && site.enabled,
+      eligibleToRelease:item.loan===null && book.lots.get(item.lot)!.expiresAt>at && site.enabled,
     })),
   };
 }

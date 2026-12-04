@@ -57,6 +57,9 @@ export function freshAt(lot: Lot, article: Article, at: string): boolean {
 }
 
 export function stockReason(lot: Lot, article: Article, group: Destination, arrival: string) {
+  if (lot.consumable===false) {
+    return 'loan-return-only' as const;
+  }
   if (!lot.allowed.includes(group)) {
     return 'donor-restriction' as const;
   }
@@ -71,17 +74,19 @@ export function stockReason(lot: Lot, article: Article, group: Destination, arri
 
 export function admissibleLots(book: Book, depot: string, article: Article, group: Destination, arrival: string): Lot[] {
   return [...book.lots.values()].filter(lot => lot.depot===depot && lot.article===article.id
+    && lot.consumable!==false
     && stockReason(lot,article,group,arrival)==='eligible')
     .sort((a,b)=>a.expiresAt.localeCompare(b.expiresAt) || a.arrivedAt.localeCompare(b.arrivedAt)
       || a.id.localeCompare(b.id,'en'));
 }
 
-type NewException=Pick<Exception,'lot'|'shipment'|'line'|'origin'|'reason'|'total'>;
+type NewException=Pick<Exception,'lot'|'shipment'|'line'|'origin'|'reason'|'total'> & { loan?: string | null };
 
 export function quarantine(context: Context, source: NewException): Exception {
   const key='case-'+(context.book.events+1);
   const item: Exception={
     ...source,
+    loan:source.loan??null,
     id:key,
     openedAt:context.at,
     remaining:source.total,
@@ -90,8 +95,9 @@ export function quarantine(context: Context, source: NewException): Exception {
     closedAt:null,
   };
   context.book.exceptions.set(key,item);
-  context.emit('exception.open',key,[source.lot,...(source.shipment?[source.shipment]:[])],{
-    origin:source.origin,reason:source.reason,quantity:source.total,line:source.line,
+  context.emit('exception.open',key,[source.lot,...(source.shipment?[source.shipment]:[]),
+    ...(source.loan?[source.loan]:[])],{
+    origin:source.origin,reason:source.reason,quantity:source.total,line:source.line,loan:item.loan,
   });
   return item;
 }
@@ -120,6 +126,8 @@ export function receive(context: Context, command: LotReceive) {
     available:command.quantity-held,
     held,
     reserved:0,transit:0,delivered:0,disposed:0,lost:0,
+    loanReserved:0,loanTransit:0,loanedOut:0,returnTransit:0,returned:0,
+    originLot:null,loanId:null,consumable:true,
   };
   book.lots.set(lot.id,lot);
   context.emit('lot.receive',lot.id,[lot.depot,lot.article],{quantity:lot.total,held,expiresAt:lot.expiresAt,allowed:lot.allowed});
@@ -143,7 +151,7 @@ export function decide(context: Context, command: Decision) {
   const lot=lookup(context.book.lots,item.lot,'批号');
   check(item.remaining>=command.quantity,'ALREADY_DISPOSED','数量超出尚待处置的物资');
   if (command.decision==='release') {
-    check(item.shipment===null,'AT_DESTINATION','目的地拒收或找回物资只能就地处置');
+    check(item.shipment===null && item.loan===null,'AT_DESTINATION','异地拒收或找回物资只能就地处置');
     check(lot.expiresAt>context.at,'LOT_EXPIRED','已过期物资不能恢复供应');
     warehouse(context.book,lot.depot);
     lot.available+=command.quantity;

@@ -196,7 +196,7 @@ async function route(store:Store,req:IncomingMessage,res:ServerResponse,clock:()
     reply(res,200,data,data.revision);
     return;
   }
-  const match=path.match(/^\/api\/(lots|demands|shipments|exceptions|boards)\/([^/]+)$/);
+  const match=path.match(/^\/api\/(lots|demands|shipments|exceptions|boards|loans)\/([^/]+)$/);
   check(match,'NOT_FOUND','没有此访问入口',404);
   const code=id(match[2],'编号');
   switch (match[1]) {
@@ -211,6 +211,9 @@ async function route(store:Store,req:IncomingMessage,res:ServerResponse,clock:()
       return;
     case 'exceptions':
       page(store,res,{kind:'exception',exception:code},query);
+      return;
+    case 'loans':
+      page(store,res,{kind:'loan',loan:code},query);
       return;
     case 'boards': {
       const at=query.time('at',wholeSeconds(clock()));
